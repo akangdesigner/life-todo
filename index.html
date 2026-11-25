@@ -44,7 +44,10 @@
   .due.far { color: var(--muted); font-weight: 400; }
   .dueRow { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; color: var(--muted); }
   .dueRow input { flex: none; padding: 6px 10px; font-size: 14px; }
-  .dueRow input[type=checkbox] { width: 18px; height: 18px; padding: 0; accent-color: var(--accent); }
+  .seg { display: flex; gap: 6px; }
+  .seg button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 0; background: var(--chip); color: var(--ink); text-decoration: none; }
+  .seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .seg button:disabled { opacity: .35; }
   .dueRow button { font: inherit; font-size: 13px; border: 0; background: none; color: var(--muted); text-decoration: underline; padding: 0; }
   .empty { text-align: center; color: var(--muted); padding: 40px 0; }
   .wx { background: #2f80ed; color: #fff; border-radius: 16px; padding: 16px; margin-bottom: 22px; font-size: 14px; }
@@ -61,14 +64,14 @@
   <section class="wx" id="wx">萬華天氣載入中…</section>
 
   <h1>下班待辦</h1>
-  <p class="sub">18:00 提醒還沒做的事．有期限的到前 3 天才提醒，勾「只前一天」就只在前一天提醒</p>
+  <p class="sub">18:00 提醒還沒做的事．可以選每天提醒、前 3 天或前 1 天</p>
 
   <form id="f">
     <input id="t" placeholder="例如：買垃圾袋" maxlength="60" autocomplete="off" enterkeyhint="done">
     <button class="add" type="submit">新增</button>
   </form>
   <div class="dueRow">期限（可不填）<input type="date" id="d"><button type="button" id="dc">清除</button></div>
-  <label class="dueRow" id="eveRow" hidden><input type="checkbox" id="eve"> 只在前一天提醒</label>
+  <div class="dueRow">提醒<div class="seg" id="seg"><button type="button" data-r="daily">每天</button><button type="button" data-r="3d">前 3 天</button><button type="button" data-r="eve">前 1 天</button></div></div>
   <div class="chips" id="chips"></div>
 
   <ul id="list"></ul>
@@ -106,7 +109,7 @@ function render() {
   for (const t of sorted) {
     const li = document.createElement('li');
     li.innerHTML = `<button class="box" aria-label="完成">✓</button>
-      <span class="txt"></span>${t.due ? dueHtml(left(t), t.due) : ''}${t.remind === 'eve' ? '<span class="tag">前一天提醒</span>' : ''}${t.source === 'shopee' ? '<span class="tag">蝦皮</span>' : ''}`;
+      <span class="txt"></span>${t.due ? dueHtml(left(t), t.due) : ''}${t.due && t.remind === 'eve' ? '<span class="tag">前1天</span>' : t.due && t.remind === 'daily' ? '<span class="tag">每天</span>' : ''}${t.source === 'shopee' ? '<span class="tag">蝦皮</span>' : ''}`;
     li.querySelector('.txt').textContent = t.text;
     li.querySelector('.box').onclick = async () => {
       li.classList.add('out');
@@ -140,13 +143,24 @@ async function add(text, due = '', remind = '') {
   try { await call('add', { text, due, remind }); } catch { alertMsg(); }
 }
 
-const syncEve = () => { $('eveRow').hidden = !$('d').value; if (!$('d').value) $('eve').checked = false; };
-$('d').oninput = syncEve;
-$('dc').onclick = () => { $('d').value = ''; syncEve(); };
+// 提醒方式：沒期限只能「每天」；一選期限預設「前 3 天」
+let remind = 'daily';
+const segBtns = [...$('seg').querySelectorAll('button')];
+const paintSeg = () => segBtns.forEach(b => {
+  b.disabled = !$('d').value && b.dataset.r !== 'daily';
+  b.classList.toggle('on', b.dataset.r === remind);
+});
+segBtns.forEach(b => b.onclick = () => { if (!b.disabled) { remind = b.dataset.r; paintSeg(); } });
+const syncSeg = () => { remind = $('d').value ? (remind === 'daily' && !segTouched ? '3d' : remind) : 'daily'; paintSeg(); };
+let segTouched = false;
+segBtns.forEach(b => b.addEventListener('click', () => { segTouched = true; }));
+$('d').oninput = syncSeg;
+$('dc').onclick = () => { $('d').value = ''; segTouched = false; syncSeg(); };
+paintSeg();
 $('f').onsubmit = (e) => {
   e.preventDefault();
-  const v = $('t').value, d = $('d').value, r = d && $('eve').checked ? 'eve' : '';
-  $('t').value = ''; $('d').value = ''; syncEve();
+  const v = $('t').value, d = $('d').value, r = d ? remind : '';
+  $('t').value = ''; $('d').value = ''; segTouched = false; syncSeg();
   add(v, d, r);
 };
 
