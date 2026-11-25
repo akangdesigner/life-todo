@@ -38,11 +38,13 @@
   li.out .box { background: var(--accent); border-color: var(--accent); }
   .txt { flex: 1; word-break: break-word; }
   .tag { font-size: 12px; color: var(--muted); }
+  [hidden] { display: none !important; }
   .due { font-size: 12px; font-weight: 600; color: #e37400; white-space: nowrap; }
   .due.late { color: #d93025; }
   .due.far { color: var(--muted); font-weight: 400; }
   .dueRow { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; color: var(--muted); }
   .dueRow input { flex: none; padding: 6px 10px; font-size: 14px; }
+  .dueRow input[type=checkbox] { width: 18px; height: 18px; padding: 0; accent-color: var(--accent); }
   .dueRow button { font: inherit; font-size: 13px; border: 0; background: none; color: var(--muted); text-decoration: underline; padding: 0; }
   .empty { text-align: center; color: var(--muted); padding: 40px 0; }
   .wx { background: #2f80ed; color: #fff; border-radius: 16px; padding: 16px; margin-bottom: 22px; font-size: 14px; }
@@ -59,13 +61,14 @@
   <section class="wx" id="wx">萬華天氣載入中…</section>
 
   <h1>下班待辦</h1>
-  <p class="sub">18:00 提醒還沒做的事．有期限的到前 3 天才提醒</p>
+  <p class="sub">18:00 提醒還沒做的事．有期限的到前 3 天才提醒，勾「只前一天」就只在前一天提醒</p>
 
   <form id="f">
     <input id="t" placeholder="例如：買垃圾袋" maxlength="60" autocomplete="off" enterkeyhint="done">
     <button class="add" type="submit">新增</button>
   </form>
   <div class="dueRow">期限（可不填）<input type="date" id="d"><button type="button" id="dc">清除</button></div>
+  <label class="dueRow" id="eveRow" hidden><input type="checkbox" id="eve"> 只在前一天提醒</label>
   <div class="chips" id="chips"></div>
 
   <ul id="list"></ul>
@@ -103,7 +106,7 @@ function render() {
   for (const t of sorted) {
     const li = document.createElement('li');
     li.innerHTML = `<button class="box" aria-label="完成">✓</button>
-      <span class="txt"></span>${t.due ? dueHtml(left(t), t.due) : ''}${t.source === 'shopee' ? '<span class="tag">蝦皮</span>' : ''}`;
+      <span class="txt"></span>${t.due ? dueHtml(left(t), t.due) : ''}${t.remind === 'eve' ? '<span class="tag">前一天提醒</span>' : ''}${t.source === 'shopee' ? '<span class="tag">蝦皮</span>' : ''}`;
     li.querySelector('.txt').textContent = t.text;
     li.querySelector('.box').onclick = async () => {
       li.classList.add('out');
@@ -130,18 +133,21 @@ function dueHtml(n, due) {
 
 function alertMsg() { $('msg').textContent = '連線失敗，關掉再開一次試試'; }
 
-async function add(text, due = '') {
+async function add(text, due = '', remind = '') {
   text = text.trim();
   if (!text) return;
-  if (!todos.some(t => t.text === text)) { todos = [...todos, { id: 'tmp', text, ...(due ? { due } : {}) }]; render(); }
-  try { await call('add', { text, due }); } catch { alertMsg(); }
+  if (!todos.some(t => t.text === text)) { todos = [...todos, { id: 'tmp', text, ...(due ? { due } : {}), ...(remind ? { remind } : {}) }]; render(); }
+  try { await call('add', { text, due, remind }); } catch { alertMsg(); }
 }
 
-$('dc').onclick = () => { $('d').value = ''; };
+const syncEve = () => { $('eveRow').hidden = !$('d').value; if (!$('d').value) $('eve').checked = false; };
+$('d').oninput = syncEve;
+$('dc').onclick = () => { $('d').value = ''; syncEve(); };
 $('f').onsubmit = (e) => {
   e.preventDefault();
-  const v = $('t').value, d = $('d').value; $('t').value = ''; $('d').value = '';
-  add(v, d);
+  const v = $('t').value, d = $('d').value, r = d && $('eve').checked ? 'eve' : '';
+  $('t').value = ''; $('d').value = ''; syncEve();
+  add(v, d, r);
 };
 
 async function loadWeather() {
