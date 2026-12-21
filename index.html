@@ -59,8 +59,9 @@
   #msg:empty { display: none; }
   details { margin-top: 12px; } summary { color: var(--muted); font-size: 14px; padding: 6px 2px; cursor: pointer; }
   details ul { margin-top: 8px; opacity: .75; }
-  #wake { background: var(--card); border: 2px solid #f2994a; border-radius: 16px; padding: 16px; margin-bottom: 22px; }
-  #wake form { align-items: center; } #wq { font-size: 22px; font-weight: 700; white-space: nowrap; }
+  .wake { display: block; width: 100%; font: inherit; font-size: 18px; font-weight: 700; padding: 16px; margin: -10px 0 22px;
+    border: 0; border-radius: 16px; background: #f2994a; color: #1f1d1a; }
+  .wake:disabled { background: var(--chip); color: var(--muted); }
   #alarm { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); }
   #at { flex: none; width: 138px; padding: 12px 10px; }
   .dueRow { white-space: nowrap; }
@@ -76,16 +77,9 @@
 </head>
 <body>
 <main>
-  <section id="wake" hidden>
-    <h1>起床了沒？</h1>
-    <p class="sub" id="wsub">答對 3 題才算，沒回報會一直叫你</p>
-    <form id="wf"><label id="wq" for="wa"></label>
-      <input id="wa" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" required>
-      <button class="add" type="submit">回答</button></form>
-    <p class="amsg" id="wmsg" role="status"></p>
-  </section>
-
   <section class="wx" id="wx">萬華天氣載入中…</section>
+  <button class="wake" id="wake" type="button" hidden>☀️ 我起床了</button>
+  <p class="amsg" id="wmsg" role="status"></p>
 
   <h1>下班待辦</h1>
   <p class="sub">平日 19:00、週末 9:00 提醒．還沒到提醒日的先收起來</p>
@@ -244,27 +238,16 @@ $('f').onsubmit = (e) => {
   add(v, d, r);
 };
 
-// 起床回報：平日 6:00–11:00 還沒回報才出現，連對 3 題才送出；答錯從頭來
-let wn = 0, wans = 0;
-const ask = () => {
-  const a = 12 + Math.floor(Math.random() * 38), b = 13 + Math.floor(Math.random() * 37);
-  wans = a + b; $('wq').textContent = `${a} + ${b} =`; $('wa').value = '';
-  $('wsub').textContent = wn ? `答對 ${wn}／3 題` : '答對 3 題才算，沒回報會一直叫你';
-};
+// 起床回報：平日 6:00 起顯示到按下為止；沒按的話 iPhone 9:20 響，之後每 10 分鐘一次
 function paintWake(w) {
   const tp = new Date(Date.now() + 8 * 3600e3), hm = tp.toISOString().slice(11, 16);
-  const show = !w.awake && (w.testing || (![0, 6].includes(tp.getUTCDay()) && hm >= '06:00' && hm < '11:00'));
-  if (show && $('wake').hidden) { wn = 0; ask(); }
-  $('wake').hidden = !show;
+  $('wake').hidden = !(w.testing || (![0, 6].includes(tp.getUTCDay()) && hm >= '06:00' && (!w.awake || hm < '11:00')));
+  $('wake').disabled = w.awake;
+  $('wake').textContent = w.awake ? '✓ 已回報起床，今天不叫你' : '☀️ 我起床了';
 }
-$('wf').onsubmit = async (e) => {
-  e.preventDefault();
-  const ok = +$('wa').value === wans;
-  wn = ok ? wn + 1 : 0; $('wmsg').textContent = ok ? '' : '答錯了，從頭來';
-  if (wn < 3) return ask();
-  const btn = $('wf').querySelector('button'); btn.disabled = true;
-  try { await call('wake'); $('wx').scrollIntoView(); } catch (err) { wn = 2; ask(); $('wmsg').textContent = '還沒回報成功：' + why(err); }
-  btn.disabled = false;
+$('wake').onclick = async () => {
+  $('wake').disabled = true; $('wake').textContent = '回報中…'; $('wmsg').textContent = '';
+  try { await call('wake'); } catch (e) { paintWake({ testing: true, awake: false }); $('wmsg').textContent = '還沒回報成功：' + why(e); }
 };
 
 let arep = '';
