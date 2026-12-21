@@ -59,6 +59,8 @@
   #msg:empty { display: none; }
   details { margin-top: 12px; } summary { color: var(--muted); font-size: 14px; padding: 6px 2px; cursor: pointer; }
   details ul { margin-top: 8px; opacity: .75; }
+  #wake { background: var(--card); border: 2px solid #f2994a; border-radius: 16px; padding: 16px; margin-bottom: 22px; }
+  #wake form { align-items: center; } #wq { font-size: 22px; font-weight: 700; white-space: nowrap; }
   #alarm { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); }
   #at { flex: none; width: 138px; padding: 12px 10px; }
   .dueRow { white-space: nowrap; }
@@ -74,6 +76,15 @@
 </head>
 <body>
 <main>
+  <section id="wake" hidden>
+    <h1>起床了沒？</h1>
+    <p class="sub" id="wsub">答對 3 題才算，沒回報會一直叫你</p>
+    <form id="wf"><label id="wq" for="wa"></label>
+      <input id="wa" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" required>
+      <button class="add" type="submit">回答</button></form>
+    <p class="amsg" id="wmsg" role="status"></p>
+  </section>
+
   <section class="wx" id="wx">萬華天氣載入中…</section>
 
   <h1>下班待辦</h1>
@@ -125,6 +136,7 @@ async function call(action, extra = {}) {
   if (!data.ok) throw new Error(data.error || 'error');
   todos = data.todos;
   alarms = data.alarms || [];
+  if (data.wake) paintWake(data.wake);
   try { localStorage.setItem('todos', JSON.stringify(todos)); } catch {}
   render();
   renderAlarms();
@@ -230,6 +242,29 @@ $('f').onsubmit = (e) => {
   if (remind === 'from' && !r) { $('fd').focus(); return; }
   $('t').value = $('d').value = $('fd').value = ''; remind = 'daily'; segTouched = false; syncSeg();
   add(v, d, r);
+};
+
+// 起床回報：平日 6:00–11:00 還沒回報才出現，連對 3 題才送出；答錯從頭來
+let wn = 0, wans = 0;
+const ask = () => {
+  const a = 12 + Math.floor(Math.random() * 38), b = 13 + Math.floor(Math.random() * 37);
+  wans = a + b; $('wq').textContent = `${a} + ${b} =`; $('wa').value = '';
+  $('wsub').textContent = wn ? `答對 ${wn}／3 題` : '答對 3 題才算，沒回報會一直叫你';
+};
+function paintWake(w) {
+  const tp = new Date(Date.now() + 8 * 3600e3), hm = tp.toISOString().slice(11, 16);
+  const show = !w.awake && (w.testing || (![0, 6].includes(tp.getUTCDay()) && hm >= '06:00' && hm < '11:00'));
+  if (show && $('wake').hidden) { wn = 0; ask(); }
+  $('wake').hidden = !show;
+}
+$('wf').onsubmit = async (e) => {
+  e.preventDefault();
+  const ok = +$('wa').value === wans;
+  wn = ok ? wn + 1 : 0; $('wmsg').textContent = ok ? '' : '答錯了，從頭來';
+  if (wn < 3) return ask();
+  const btn = $('wf').querySelector('button'); btn.disabled = true;
+  try { await call('wake'); $('wx').scrollIntoView(); } catch (err) { wn = 2; ask(); $('wmsg').textContent = '還沒回報成功：' + why(err); }
+  btn.disabled = false;
 };
 
 let arep = '';
