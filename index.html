@@ -65,6 +65,8 @@
   #alist { margin-top: 14px; }
   .at { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
   .del { font: inherit; font-size: 13px; border: 0; background: none; color: var(--muted); padding: 6px; text-decoration: underline; }
+  .del { flex: none; white-space: nowrap; } #alist li { gap: 8px; }
+  .del.phone { color: #06a847; font-weight: 600; }
   .amsg { color: #d93025; font-size: 14px; margin: 10px 0 0; }
   .amsg:empty { display: none; }
   .msg { text-align: center; color: var(--muted); padding: 40px 0; }
@@ -92,7 +94,7 @@
 
   <section id="alarm">
     <h1>鬧鐘</h1>
-    <p class="sub">時間到用 LINE 傳訊息叫你</p>
+    <p class="sub">時間到用 LINE 傳訊息叫你．要真的響，按「加到手機」</p>
     <form id="af">
       <input type="time" id="at" required aria-label="鬧鐘時間">
       <input id="an" placeholder="要做什麼" maxlength="60" autocomplete="off" enterkeyhint="done">
@@ -182,11 +184,16 @@ function renderAlarms() {
   const key = (a) => (a.date || today) + a.time;
   $('alist').replaceChildren(...[...alarms].sort((a, b) => key(a) < key(b) ? -1 : 1).map(a => {
     const li = document.createElement('li');
-    li.innerHTML = '<span class="at"></span><span class="txt"></span><span class="tag"></span><button class="del">刪除</button>';
+    li.innerHTML = '<span class="at"></span><span class="txt"></span><span class="tag"></span><button class="del phone">加到手機</button><button class="del rm">刪除</button>';
+    // 手機鬧鐘沒有日期，只有重複的、或 24 小時內會響的才能加
+    const hm = new Date(Date.now() + 8 * 3600e3).toISOString().slice(11, 16);
+    li.querySelector('.phone').hidden = !(a.repeat || a.date === today || (a.date === addDays(today, 1) && a.time <= hm));
+    li.querySelector('.phone').onclick = () => liff.openWindow({ external: true,
+      url: new URL('alarm.html', location.origin + location.pathname).href + '#' + new URLSearchParams({ t: a.time, n: a.text || '', r: a.repeat }) });
     li.querySelector('.at').textContent = a.time;
     li.querySelector('.txt').textContent = a.text || '時間到了';
     li.querySelector('.tag').textContent = rep[a.repeat] || (a.date === today ? '今天' : a.date === addDays(today, 1) ? '明天' : md(a.date));
-    li.querySelector('.del').onclick = async () => {
+    li.querySelector('.rm').onclick = async () => {
       li.classList.add('out'); $('amsg').textContent = '';
       try { await call('alarm_del', { id: a.id }); } catch (e) { li.classList.remove('out'); $('amsg').textContent = why(e); }
     };
