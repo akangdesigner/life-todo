@@ -48,7 +48,7 @@
   .seg button { font: inherit; font-size: 13px; padding: 6px 12px; border-radius: 999px; border: 0; background: var(--chip); color: var(--ink); text-decoration: none; }
   .seg button.on { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
   .seg button:disabled { opacity: .35; }
-  .dueRow button { font: inherit; font-size: 13px; border: 0; background: none; color: var(--muted); text-decoration: underline; padding: 0; }
+  .dueRow > button { font: inherit; font-size: 13px; border: 0; background: none; color: var(--muted); text-decoration: underline; padding: 0; }
   .empty { text-align: center; color: var(--muted); padding: 40px 0; }
   .wx { background: #2f80ed; color: #fff; border-radius: 16px; padding: 16px; margin-bottom: 22px; font-size: 14px; }
   .wx b { font-size: 32px; line-height: 1.1; }
@@ -56,6 +56,17 @@
   .wx .hours { display: flex; gap: 6px; overflow-x: auto; margin-top: 12px; padding-bottom: 2px; }
   .wx .h { flex: none; text-align: center; background: rgba(255,255,255,.15); border-radius: 10px; padding: 6px 8px; font-size: 12px; }
   .wx .tip { margin-top: 8px; }
+  #msg:empty { display: none; }
+  details { margin-top: 12px; } summary { color: var(--muted); font-size: 14px; padding: 6px 2px; cursor: pointer; }
+  details ul { margin-top: 8px; opacity: .75; }
+  #alarm { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); }
+  #at { flex: none; width: 138px; padding: 12px 10px; }
+  .dueRow { white-space: nowrap; }
+  #alist { margin-top: 14px; }
+  .at { font-size: 20px; font-weight: 600; font-variant-numeric: tabular-nums; }
+  .del { font: inherit; font-size: 13px; border: 0; background: none; color: var(--muted); padding: 6px; text-decoration: underline; }
+  .amsg { color: #d93025; font-size: 14px; margin: 10px 0 0; }
+  .amsg:empty { display: none; }
   .msg { text-align: center; color: var(--muted); padding: 40px 0; }
 </style>
 </head>
@@ -64,18 +75,34 @@
   <section class="wx" id="wx">萬華天氣載入中…</section>
 
   <h1>下班待辦</h1>
-  <p class="sub">18:00 提醒還沒做的事．可以選每天提醒、前 3 天或前 1 天</p>
+  <p class="sub">平日 19:00、週末 9:00 提醒．還沒到提醒日的先收起來</p>
 
   <form id="f">
     <input id="t" placeholder="例如：買垃圾袋" maxlength="60" autocomplete="off" enterkeyhint="done">
     <button class="add" type="submit">新增</button>
   </form>
   <div class="dueRow">期限（可不填）<input type="date" id="d"><button type="button" id="dc">清除</button></div>
-  <div class="dueRow">提醒<div class="seg" id="seg"><button type="button" data-r="daily">每天</button><button type="button" data-r="3d">前 3 天</button><button type="button" data-r="eve">前 1 天</button></div></div>
+  <div class="dueRow">提醒<div class="seg" id="seg"><button type="button" data-r="daily">每天</button><button type="button" data-r="3d">前 3 天</button><button type="button" data-r="eve">前 1 天</button><button type="button" data-r="from">指定日</button></div></div>
+  <div class="dueRow" id="fromRow" hidden>從<input type="date" id="fd" aria-label="開始提醒日">開始每天提醒</div>
   <div class="chips" id="chips"></div>
 
   <ul id="list"></ul>
   <p class="msg" id="msg">載入中…</p>
+  <details id="laterBox" hidden><summary id="laterSum"></summary><ul id="later"></ul></details>
+
+  <section id="alarm">
+    <h1>鬧鐘</h1>
+    <p class="sub">時間到用 LINE 傳訊息叫你</p>
+    <form id="af">
+      <input type="time" id="at" required aria-label="鬧鐘時間">
+      <input id="an" placeholder="要做什麼" maxlength="60" autocomplete="off" enterkeyhint="done">
+      <button class="add" type="submit">設定</button>
+    </form>
+    <div class="dueRow">重複<div class="seg" id="aseg"><button type="button" data-r="" class="on">一次</button><button type="button" data-r="daily">每天</button><button type="button" data-r="weekday">平日</button></div></div>
+    <div class="dueRow" id="adRow">日期<input type="date" id="ad" aria-label="鬧鐘日期"><span>不填＝最近一次</span></div>
+    <ul id="alist"></ul>
+    <p class="amsg" id="amsg" role="status"></p>
+  </section>
 </main>
 
 <script>
@@ -84,7 +111,7 @@ const API = 'https://n8n.aiqkangber.com/webhook/life-todo';
 const QUICK = ['垃圾袋', '蝦皮取貨', '衛生紙', '洗衣精'];
 
 const $ = (id) => document.getElementById(id);
-let todos = [];
+let todos = [], alarms = [];
 
 async function call(action, extra = {}) {
   const res = await fetch(API, {
@@ -95,28 +122,42 @@ async function call(action, extra = {}) {
   const data = await res.json();
   if (!data.ok) throw new Error(data.error || 'error');
   todos = data.todos;
+  alarms = data.alarms || [];
   try { localStorage.setItem('todos', JSON.stringify(todos)); } catch {}
   render();
+  renderAlarms();
 }
 
+const todayStr = () => new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+const addDays = (d, n) => new Date(Date.parse(d) + n * 86400e3).toISOString().slice(0, 10);
+const isDate = (v) => /^\d{4}-\d{2}-\d{2}$/.test(v || '');
+const md = (d) => +d.slice(5, 7) + '/' + +d.slice(8, 10);
+// 從哪天開始提醒，規則跟 LINE 推播卡片同一套（空字串＝現在就顯示）
+const fromOf = (t) => isDate(t.remind) ? t.remind
+  : !t.due || t.remind === 'daily' ? '' : addDays(t.due, t.remind === 'eve' ? -1 : -3);
+
 function render() {
-  $('msg').textContent = '';
-  $('list').innerHTML = '';
-  if (!todos.length) { $('msg').textContent = '沒有待辦，今天可以直接回家 🎉'; }
-  const today = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10);
+  const today = todayStr();
   const left = (t) => Math.round((Date.parse(t.due) - Date.parse(today)) / 86400e3);
-  const sorted = [...todos].sort((a, b) => (a.due ? left(a) : 99) - (b.due ? left(b) : 99));
-  for (const t of sorted) {
+  const live = todos.filter(t => !t.due || t.due >= today);
+  const now = live.filter(t => fromOf(t) <= today).sort((a, b) => (a.due ? left(a) : 99) - (b.due ? left(b) : 99));
+  const later = live.filter(t => fromOf(t) > today).sort((a, b) => fromOf(a) < fromOf(b) ? -1 : 1);
+  const item = (t, isLater) => {
     const li = document.createElement('li');
     li.innerHTML = `<button class="box" aria-label="完成">✓</button>
-      <span class="txt"></span>${t.due ? dueHtml(left(t), t.due) : ''}${t.due && t.remind === 'eve' ? '<span class="tag">前1天</span>' : t.due && t.remind === 'daily' ? '<span class="tag">每天</span>' : ''}${t.source === 'shopee' ? '<span class="tag">蝦皮</span>' : ''}`;
+      <span class="txt"></span>${isLater ? `<span class="tag">${md(fromOf(t))} 起提醒</span>` : t.due ? dueHtml(left(t), t.due) : ''}${t.source === 'shopee' ? '<span class="tag">蝦皮</span>' : ''}`;
     li.querySelector('.txt').textContent = t.text;
     li.querySelector('.box').onclick = async () => {
       li.classList.add('out');
-      try { await call('done', { id: t.id }); } catch { li.classList.remove('out'); alertMsg(); }
+      try { await call('done', { id: t.id }); } catch (e) { li.classList.remove('out'); alertMsg(e); }
     };
-    $('list').appendChild(li);
-  }
+    return li;
+  };
+  $('msg').textContent = now.length ? '' : '今天沒有待辦 🎉';
+  $('list').replaceChildren(...now.map(t => item(t)));
+  $('laterBox').hidden = !later.length;
+  $('laterSum').textContent = `之後才提醒（${later.length}）`;
+  $('later').replaceChildren(...later.map(t => item(t, true)));
   $('chips').innerHTML = '';
   for (const q of QUICK) {
     if (todos.some(t => t.text === q)) continue;
@@ -128,40 +169,78 @@ function render() {
 }
 
 function dueHtml(n, due) {
-  const md = +due.slice(5, 7) + '/' + +due.slice(8, 10);
   const cls = n <= 0 ? 'due late' : n <= 3 ? 'due' : 'due far';
-  const txt = n < 0 ? `逾期${-n}天` : n === 0 ? '今天截止' : `${md}前・剩${n}天`;
+  const txt = n < 0 ? `逾期${-n}天` : n === 0 ? '今天截止' : `${md(due)}前・剩${n}天`;
   return `<span class="${cls}">${txt}</span>`;
 }
 
-function alertMsg() { $('msg').textContent = '連線失敗，關掉再開一次試試'; }
+const why = (e) => /token/.test(e && e.message) ? '登入過期，關掉再開一次' : '連線失敗，關掉再開一次試試';
+function alertMsg(e) { $('msg').textContent = why(e) + '（上面可能是舊清單）'; }
+
+function renderAlarms() {
+  const today = todayStr(), rep = { daily: '每天', weekday: '平日' };
+  const key = (a) => (a.date || today) + a.time;
+  $('alist').replaceChildren(...[...alarms].sort((a, b) => key(a) < key(b) ? -1 : 1).map(a => {
+    const li = document.createElement('li');
+    li.innerHTML = '<span class="at"></span><span class="txt"></span><span class="tag"></span><button class="del">刪除</button>';
+    li.querySelector('.at').textContent = a.time;
+    li.querySelector('.txt').textContent = a.text || '時間到了';
+    li.querySelector('.tag').textContent = rep[a.repeat] || (a.date === today ? '今天' : a.date === addDays(today, 1) ? '明天' : md(a.date));
+    li.querySelector('.del').onclick = async () => {
+      li.classList.add('out'); $('amsg').textContent = '';
+      try { await call('alarm_del', { id: a.id }); } catch (e) { li.classList.remove('out'); $('amsg').textContent = why(e); }
+    };
+    return li;
+  }));
+}
 
 async function add(text, due = '', remind = '') {
   text = text.trim();
   if (!text) return;
   if (!todos.some(t => t.text === text)) { todos = [...todos, { id: 'tmp', text, ...(due ? { due } : {}), ...(remind ? { remind } : {}) }]; render(); }
-  try { await call('add', { text, due, remind }); } catch { alertMsg(); }
+  try { await call('add', { text, due, remind }); } catch (e) { alertMsg(e); }
 }
 
 // 提醒方式：沒期限只能「每天」；一選期限預設「前 3 天」
 let remind = 'daily';
 const segBtns = [...$('seg').querySelectorAll('button')];
 const paintSeg = () => segBtns.forEach(b => {
-  b.disabled = !$('d').value && b.dataset.r !== 'daily';
+  b.disabled = !$('d').value && !['daily', 'from'].includes(b.dataset.r);
   b.classList.toggle('on', b.dataset.r === remind);
+  $('fromRow').hidden = remind !== 'from';
 });
 segBtns.forEach(b => b.onclick = () => { if (!b.disabled) { remind = b.dataset.r; paintSeg(); } });
-const syncSeg = () => { remind = $('d').value ? (remind === 'daily' && !segTouched ? '3d' : remind) : 'daily'; paintSeg(); };
+const syncSeg = () => { remind = $('d').value ? (remind === 'daily' && !segTouched ? '3d' : remind) : remind === 'from' ? 'from' : 'daily'; paintSeg(); };
 let segTouched = false;
 segBtns.forEach(b => b.addEventListener('click', () => { segTouched = true; }));
 $('d').oninput = syncSeg;
-$('dc').onclick = () => { $('d').value = ''; segTouched = false; syncSeg(); };
+$('dc').onclick = () => { $('d').value = $('fd').value = ''; remind = 'daily'; segTouched = false; syncSeg(); };
 paintSeg();
 $('f').onsubmit = (e) => {
   e.preventDefault();
-  const v = $('t').value, d = $('d').value, r = d ? remind : '';
-  $('t').value = ''; $('d').value = ''; segTouched = false; syncSeg();
+  const v = $('t').value, d = $('d').value, r = remind === 'from' ? $('fd').value : d ? remind : '';
+  if (!v.trim()) return;
+  if (remind === 'from' && !r) { $('fd').focus(); return; }
+  $('t').value = $('d').value = $('fd').value = ''; remind = 'daily'; segTouched = false; syncSeg();
   add(v, d, r);
+};
+
+let arep = '';
+const aBtns = [...$('aseg').querySelectorAll('button')];
+aBtns.forEach(b => b.onclick = () => {
+  arep = b.dataset.r;
+  aBtns.forEach(x => x.classList.toggle('on', x === b));
+  $('adRow').hidden = !!arep;
+});
+$('af').onsubmit = async (e) => {
+  e.preventDefault();
+  const btn = $('af').querySelector('button');
+  btn.disabled = true; $('amsg').textContent = '';
+  try {
+    await call('alarm_add', { time: $('at').value, text: $('an').value, repeat: arep, date: arep ? '' : $('ad').value });
+    $('at').value = $('an').value = $('ad').value = '';
+  } catch (err) { $('amsg').textContent = err.message === 'time passed' ? '這個時間已經過了' : why(err); }
+  btn.disabled = false;
 };
 
 async function loadWeather() {
@@ -191,8 +270,12 @@ try { const c = JSON.parse(localStorage.getItem('todos')); if (Array.isArray(c))
 
 liff.init({ liffId: LIFF_ID }).then(() => {
   if (!liff.isLoggedIn()) return liff.login();
-  return call('list');
-}).catch(() => alertMsg());
+  return call('list').then(() => {
+    if (location.search.includes('tab=alarm')) $('alarm').scrollIntoView();
+    // 頁面放在背景再切回來，重抓一次，免得看到舊清單
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) call('list').catch(alertMsg); });
+  });
+}).catch(alertMsg);
 </script>
 </body>
 </html>
